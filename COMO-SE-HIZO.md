@@ -299,3 +299,18 @@ Parche completo sobre el commit base `8da7d0e`:
 `parche-padman-android-v1.5.patch` (13 archivos), verificado con
 `git apply --check --reverse`. Post SE PUEDE PUBLICAR, con la
 honestidad de siempre: online jugando y Ayaneo 4:3 sin probar.
+
+
+## v1.5 corregida: agacharse con L2 (2026-12-29)
+
+Tras publicar la v1.5, Smok detectó que agacharse no funcionaba y
+pasó un APK corregido con el mismo versionName 1.5 y
+versionCode 16, para instalar encima conservando datos. Cambian
+`classes.dex` (configuración sembrada v4; texto interno «controles
+X/Y/L2 v1.5 corregidos») y el manifiesto; `libmain.so` y
+`libSDL2.so` son idénticos a la v1.5 inicial y la firma es la
+misma, así que no se saneó ni reempaquetó el APK para no romperla.
+Tamaño 2.167.805 bytes, MD5 `e3bf73e9ba7d214fd74a63d22b643516`, SHA-256 `6585052d048bd857bad65d3bb55162178d06f04e54988513d6f781de38e7611b`.
+Sustituye al APK inicial en canal y release v1.5; el código fuente
+de esta corrección queda pendiente de incorporarse al repo cuando
+llegue el pack correspondiente.
