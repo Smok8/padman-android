@@ -6,7 +6,9 @@
 
 *Captura in-game de PadKitchen, vía [Snap Store](https://snapcraft.io/worldofpadman); arte © PadWorld Entertainment.*
 
-📥 **Descarga directa:** [padman-v1.5-android.apk](https://github.com/Smok8/padman-android/releases/download/v1.5/padman-v1.5-android.apk) · 2.167.805 bytes · MD5 `d7253293cef7f3354edde1c9bb23caa6` · SHA-256 `60c5099174e301c7fe81367232816bf620e70ae3e041e41b693f39cd8083e4db`
+📥 **Descarga directa:** [padman-v1.5-android.apk](https://github.com/Smok8/padman-android/releases/download/v1.5/padman-v1.5-android.apk) · 2.167.805 bytes · MD5 `e3bf73e9ba7d214fd74a63d22b643516` · SHA-256 `6585052d048bd857bad65d3bb55162178d06f04e54988513d6f781de38e7611b`
+
+APK corregido de la v1.5 (versionCode 16): agacharse con L2 ya funciona; se instala encima conservando datos.
 
 FPS cartoon de PadWorld Entertainment sobre ioquake3, compilado nativo
 arm64 para consolas Android tipo Retroid Pocket 5. Perfil equilibrado
