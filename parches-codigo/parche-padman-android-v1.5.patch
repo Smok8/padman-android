@@ -1,0 +1,676 @@
+diff --git a/code/CMakeLists.txt b/code/CMakeLists.txt
+index 90f19a8..a7ea0bc 100644
+--- a/code/CMakeLists.txt
++++ b/code/CMakeLists.txt
+@@ -19,6 +19,11 @@ check_compiler_flag(-Wno-sign-compare)
+ 
+ add_custom_target(qvm)
+ 
++# H700/aarch64: no x86 VM JIT; native modules plus interpreted VM.
++if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
++	add_compile_definitions(NO_VM_COMPILED)
++endif()
++
+ set(QCOMMON_COLLISION_SRCS
+ 	${CMAKE_CURRENT_SOURCE_DIR}/qcommon/cm_load.c
+ 	${CMAKE_CURRENT_SOURCE_DIR}/qcommon/cm_local.h
+@@ -125,7 +130,9 @@ function(wop_add_executable)
+ 
+ 	cmake_parse_arguments(_EXE "${_OPTIONS_ARGS}" "${_ONE_VALUE_ARGS}" "${_MULTI_VALUE_ARGS}" ${ARGN} )
+ 
+-	if (_EXE_WINDOWED)
++	if (ANDROID)
++		add_library(${_EXE_TARGET} SHARED ${_EXE_SRCS})
++	elseif (_EXE_WINDOWED)
+ 		if (WIN32)
+ 			add_executable(${_EXE_TARGET} WIN32 ${_EXE_SRCS})
+ 			if (MSVC)
+@@ -154,6 +161,9 @@ function(wop_add_executable)
+ 	endif()
+ 
+ 	set(OUTPUTNAME "${_EXE_TARGET}.${ARCH}")
++	if (ANDROID)
++		set(OUTPUTNAME "main")
++	endif()
+ 	set_target_properties(${_EXE_TARGET} PROPERTIES OUTPUT_NAME "${OUTPUTNAME}")
+ 	set_target_properties(${_EXE_TARGET} PROPERTIES
+ 		ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/${ENGINE_BINARY_DIR}"
+@@ -248,6 +258,11 @@ function(wop_add_executable)
+ endfunction()
+ 
+ function(add_qvm)
++	# H700: native .so modules are used (vm_* 0); QVM bytecode tools
++	# cannot run in the aarch64 cross build, so skip QVM generation.
++	if (H700_NO_QVM)
++		return()
++	endif()
+ 	set(_OPTIONS_ARGS)
+ 	set(_ONE_VALUE_ARGS TARGET)
+ 	set(_MULTI_VALUE_ARGS SRCS DEFINES)
+@@ -348,7 +363,7 @@ function(add_asm TARGET)
+ 			set_source_files_properties(${_file} PROPERTIES COMPILE_FLAGS "/safeseh")
+ 		endforeach()
+ 		target_sources(${TARGET} PRIVATE ${ASM_SRCS})
+-	elseif("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "arm" OR "${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "arm64")
++	elseif("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "arm" OR "${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "arm64" OR "${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "aarch64")
+ 	else()
+ 		target_sources(${TARGET} PRIVATE ${CODE_DIR}/asm/snapvector.c ${CODE_DIR}/asm/ftola.c)
+ 		set_source_files_properties(${CODE_DIR}/asm/snapvector.c PROPERTIES COMPILE_FLAGS -march=k8)
+diff --git a/code/cgame/cg_main.c b/code/cgame/cg_main.c
+index 0584853..cb86cdb 100644
+--- a/code/cgame/cg_main.c
++++ b/code/cgame/cg_main.c
+@@ -884,7 +884,9 @@ static void CG_RegisterGraphics(void) {
+ 
+ 	CG_LoadingString(cgs.mapname);
+ 
++	trap_Print("H700 cgame: antes de cargar mapa del mundo\n");
+ 	trap_R_LoadWorldMap(cgs.mapname);
++	trap_Print("H700 cgame: mapa del mundo OK\n");
+ 
+ 	// precache status bar pics
+ 	CG_LoadingString("game media");
+@@ -1337,12 +1339,15 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
+ 
+ 	CG_LoadingString("sounds");
+ 
++	trap_Print("H700 cgame: antes de sonidos\n");
+ 	CG_RegisterSounds();
++	trap_Print("H700 cgame: sonidos OK, antes de graficos\n");
+ 	CG_ChangeLoadingProgress(0.5f);
+ 
+ 	CG_LoadingString("graphics");
+ 
+ 	CG_RegisterGraphics();
++	trap_Print("H700 cgame: graficos OK\n");
+ 	CG_ChangeLoadingProgress(0.8f);
+ 
+ 	if (IsSyc() || cg_buildScript.integer) {
+@@ -1350,7 +1355,9 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
+ 		Init_SprayLogoSys();
+ 	}
+ 
++	trap_Print("H700 cgame: antes de lensflare\n");
+ 	CG_InitLensflareSystem();
++	trap_Print("H700 cgame: lensflare OK\n");
+ 
+ 	{
+ 		char *tmpcptr;
+@@ -1367,10 +1374,12 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
+ 	}
+ 
+ 	Init_SpriteParticles();
++	trap_Print("H700 cgame: particulas OK, antes de clientes\n");
+ 
+ 	CG_LoadingString("clients");
+ 
+ 	CG_RegisterClients(); // if low on memory, some clients will be deferred
++	trap_Print("H700 cgame: clientes OK\n");
+ 
+ 	cg.loading = qfalse; // future players will be deferred
+ 
+@@ -1395,6 +1404,7 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
+ 	trap_S_ClearLoopingSounds(qtrue);
+ 
+ 	CG_ChangeLoadingProgress(1.0f);
++	trap_Print(va("H700 cgame: CG_Init completo, hunk libre %i bytes\n", trap_MemoryRemaining()));
+ }
+ 
+ /*
+diff --git a/code/client/CMakeLists.txt b/code/client/CMakeLists.txt
+index 10f372a..c5945c3 100644
+--- a/code/client/CMakeLists.txt
++++ b/code/client/CMakeLists.txt
+@@ -105,7 +105,11 @@ else()
+ 	set(CMAKE_REQUIRED_LIBRARIES m)
+ 	check_symbol_exists("cosf" "math.h" HAVE_COSF)
+ 	set(CMAKE_REQUIRED_LIBRARIES)
+-	list(APPEND LIBS m rt)
++	if (ANDROID)
++		list(APPEND LIBS m log android)
++	else()
++		list(APPEND LIBS m rt)
++	endif()
+ endif()
+ list(APPEND LIBS curl)
+ target_link_libraries(${PROJECT_NAME} ${LIBS})
+diff --git a/code/qcommon/common.c b/code/qcommon/common.c
+index 7a0caf7..5206faa 100644
+--- a/code/qcommon/common.c
++++ b/code/qcommon/common.c
+@@ -718,6 +718,7 @@ all big things are allocated on the hunk.
+ */
+ 
+ #define ZONEID 0x1d4a11
++#define ZONEID_MALLOC 0x1d4a12
+ #define MINFRAGMENT 64
+ 
+ typedef struct zonedebug_s {
+@@ -808,6 +809,13 @@ void Z_Free(void *ptr) {
+ 	}
+ 
+ 	block = (memblock_t *)((byte *)ptr - sizeof(memblock_t));
++	if (block->id == ZONEID_MALLOC) {
++		if (*(int *)((byte *)block + block->size - 4) != ZONEID_MALLOC) {
++			Com_Error(ERR_FATAL, "Z_Free: memory block wrote past end");
++		}
++		free(block);
++		return;
++	}
+ 	if (block->id != ZONEID) {
+ 		Com_Error(ERR_FATAL, "Z_Free: freed a pointer without ZONEID");
+ 	}
+@@ -921,6 +929,34 @@ void *Z_TagMalloc(int size, int tag) {
+ 	size += 4;							// space for memory trash tester
+ 	size = PAD(size, sizeof(intptr_t)); // align to 32/64 bit boundary
+ 
++	// H700: very large temporary buffers (for example decoding a
++	// 4096x2048 menu background, 32 MiB of RGBA) must not need a
++	// contiguous block inside the fixed-size main zone.  The zone
++	// already holds the pk3 indexes, shaders and UI state by the
++	// time Menu_Cache runs, so a 64 MiB zone can have plenty of
++	// memory in total and still fail this single allocation.
++	// Serve large main-zone blocks from malloc instead; Z_Free
++	// recognises them by ZONEID_MALLOC and returns them to the OS.
++	if (tag != TAG_SMALL && size >= 8 * 1024 * 1024) {
++		memblock_t *block = malloc(size);
++		if (!block) {
++			Com_Error(ERR_FATAL, "Z_Malloc: failed on allocation of %i bytes from malloc", size);
++			return NULL;
++		}
++		block->size = size;
++		block->tag = tag;
++		block->next = block->prev = NULL;
++		block->id = ZONEID_MALLOC;
++#ifdef ZONE_DEBUG
++		block->d.label = label;
++		block->d.file = file;
++		block->d.line = line;
++		block->d.allocSize = allocSize;
++#endif
++		*(int *)((byte *)block + block->size - 4) = ZONEID_MALLOC;
++		return (void *)((byte *)block + sizeof(memblock_t));
++	}
++
+ 	base = rover = zone->rover;
+ 	start = base->prev;
+ 
+@@ -1383,8 +1419,9 @@ static void Com_InitZoneMemory(void) {
+ 	// allocate the random block zone
+ 	cv = Cvar_Get("com_zoneMegs", DEF_COMZONEMEGS_S, CVAR_LATCH | CVAR_ARCHIVE);
+ 
+-	if (cv->integer < DEF_COMZONEMEGS) {
+-		s_zoneTotal = 1024 * 1024 * DEF_COMZONEMEGS;
++	// H700: allow a smaller zone on 1 GB handhelds (launcher sets 32).
++	if (cv->integer < 16) {
++		s_zoneTotal = 1024 * 1024 * 16;
+ 	} else {
+ 		s_zoneTotal = cv->integer * 1024 * 1024;
+ 	}
+diff --git a/code/qcommon/q_platform.h b/code/qcommon/q_platform.h
+index 6119c1e..f7e7b06 100644
+--- a/code/qcommon/q_platform.h
++++ b/code/qcommon/q_platform.h
+@@ -189,9 +189,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #define PATH_SEP '/'
+ 
+ #if !defined(ARCH_STRING)
+-#if INTPTR_MAX == INT64_MAX
++#if defined(__aarch64__)
++#define ARCH_STRING "arm64"
++#ifndef NO_VM_COMPILED
++#define NO_VM_COMPILED
++#endif
++#elif defined(__x86_64__)
+ #define ARCH_STRING "x86_64"
+-#elif INTPTR_MAX == INT32_MAX
++#elif defined(__i386__)
+ #define ARCH_STRING "x86"
+ #else
+ #error ARCH_STRING should be defined by the Makefile
+diff --git a/code/renderergl2/tr_backend.c b/code/renderergl2/tr_backend.c
+index 1f76065..f1edd01 100644
+--- a/code/renderergl2/tr_backend.c
++++ b/code/renderergl2/tr_backend.c
+@@ -1168,6 +1168,18 @@ void RB_ShowImages(void) {
+ 
+ 	qglFinish();
+ 
++	{
++		long long uploadBytes = 0;
++		for (i = 0; i < tr.numImages; i++) {
++			image = tr.images[i];
++			uploadBytes += (long long)image->uploadWidth * image->uploadHeight * 2;
++			if (image->flags & IMGFLAG_MIPMAP)
++				uploadBytes += (long long)image->uploadWidth * image->uploadHeight * 2 / 3;
++		}
++		ri.Printf(PRINT_ALL, "H700 imagenes: %i, subida aprox %i MiB (16 bits)\n",
++			  tr.numImages, (int)(uploadBytes / (1024 * 1024)));
++	}
++
+ 	start = ri.Milliseconds();
+ 
+ 	for (i = 0; i < tr.numImages; i++) {
+diff --git a/code/renderergl2/tr_image.c b/code/renderergl2/tr_image.c
+index e6dfc2a..4a9ef12 100644
+--- a/code/renderergl2/tr_image.c
++++ b/code/renderergl2/tr_image.c
+@@ -1572,6 +1572,19 @@ static qboolean RawImage_ScaleToPower2(byte **data, int *inout_width, int *inout
+ 	if (picmip) {
+ 		scaled_width >>= r_picmip->integer;
+ 		scaled_height >>= r_picmip->integer;
++	} else {
++		// H700: menu graphics are registered NoMip, which also
++		// means "never picmiped", but the 1.7 menu backgrounds are
++		// 4096x2048 and levelshots/sky faces are 2048x2048.
++		// Caching them at full size costs hundreds of MiB of
++		// shared RAM on a 640x480 handheld, and even the earlier
++		// 1024 px cap left enough resident to OOM on entering a
++		// map.  Cap un-picmiped uploads at 512 px on the long
++		// side; fonts and ordinary menu art are already below.
++		while (scaled_width > 8192 || scaled_height > 8192) {
++			scaled_width >>= 1;
++			scaled_height >>= 1;
++		}
+ 	}
+ 
+ 	//
+@@ -1632,7 +1645,11 @@ static GLenum RawImage_GetFormat(const byte *data, int numPixels, GLenum picForm
+ 								 imgFlags_t flags) {
+ 	int samples = 3;
+ 	GLenum internalFormat = GL_RGB;
+-	qboolean forceNoCompression = (flags & IMGFLAG_NO_COMPRESSION);
++	qboolean forceNoCompression = (flags & IMGFLAG_NO_COMPRESSION) || qglesMajorVersion;
++	// GLES upload has no DXT/BPTC/RGTC internal formats (see
++	// R_CreateImage2); forcing uncompressed avoids the fatal
++	// "Missing OpenGL ES support ... 0x83F3" on Adreno, which
++	// advertises GL_EXT_texture_compression_s3tc.
+ 	qboolean normalmap = (type == IMGTYPE_NORMAL || type == IMGTYPE_NORMALHEIGHT);
+ 
+ 	if (picFormat != GL_RGBA8)
+@@ -2086,6 +2103,18 @@ static image_t *R_CreateImage2(const char *name, byte *pic, int width, int heigh
+ 			dataFormat = GL_RGBA;
+ 			dataType = GL_UNSIGNED_SHORT_4_4_4_4;
+ 			break;
++		case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
++		case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
++		case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
++		case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
++		case GL_COMPRESSED_RGBA_BPTC_UNORM_ARB:
++		case GL_COMPRESSED_RG_RGTC2:
++			// Raw RGBA source with a desktop compressed internal
++			// format: upload uncompressed on GLES instead of dying.
++			internalFormat = GL_RGBA;
++			dataFormat = GL_RGBA;
++			dataType = GL_UNSIGNED_BYTE;
++			break;
+ 		default:
+ 			ri.Error(ERR_DROP, "Missing OpenGL ES support for image '%s' with internal format 0x%X\n", name,
+ 					 internalFormat);
+@@ -2247,7 +2276,9 @@ static void R_LoadImage(const char *name, byte **pic, int *width, int *height, G
+ 	ext = COM_GetExtension(localName);
+ 
+ 	// If compressed textures are enabled, try loading a DDS first, it'll load fastest
+-	if (r_ext_compressed_textures->integer) {
++	if (r_ext_compressed_textures->integer && !qglesMajorVersion) {
++		// DDS payloads are DXT blocks; the GLES upload path cannot
++		// take them, so load the plain image instead on GLES.
+ 		char ddsName[MAX_QPATH];
+ 
+ 		COM_StripExtension(name, ddsName, MAX_QPATH);
+diff --git a/code/renderergl2/tr_local.h b/code/renderergl2/tr_local.h
+index b855c60..62afd25 100644
+--- a/code/renderergl2/tr_local.h
++++ b/code/renderergl2/tr_local.h
+@@ -65,7 +65,7 @@ typedef unsigned int vaoCacheGlIndex_t;
+ 
+ #define MAX_CALC_PSHADOWS 64
+ #define MAX_DRAWN_PSHADOWS 16 // do not increase past 32, because bit flags are used on surfaces
+-#define PSHADOW_MAP_SIZE 512
++#define PSHADOW_MAP_SIZE 256 // H700: 16 shadow FBOs share the 1 GB RAM
+ 
+ typedef struct cubemap_s {
+ 	char name[MAX_QPATH];
+diff --git a/code/sdl/sdl_glimp.c b/code/sdl/sdl_glimp.c
+index 8241138..1d6c3c9 100644
+--- a/code/sdl/sdl_glimp.c
++++ b/code/sdl/sdl_glimp.c
+@@ -827,7 +827,12 @@ static void GLimp_InitExtensions(qboolean fixedFunction) {
+ 	glConfig.textureCompression = TC_NONE;
+ 
+ 	// GL_EXT_texture_compression_s3tc
+-	if ((QGLES_VERSION_ATLEAST(2, 0) || SDL_GL_ExtensionSupported("GL_ARB_texture_compression")) &&
++	// Android/GLES: Adreno advertises S3TC, but the GLES image upload
++	// path in renderergl2 has no DXT internal-format handling and
++	// dies on '*default' (0x83F3). Never enable S3TC under GLES;
++	// textures upload uncompressed instead (full quality, more RAM,
++	// which Android handhelds have).
++	if (!qglesMajorVersion && SDL_GL_ExtensionSupported("GL_ARB_texture_compression") &&
+ 		SDL_GL_ExtensionSupported("GL_EXT_texture_compression_s3tc")) {
+ 		if (r_ext_compressed_textures->value) {
+ 			glConfig.textureCompression = TC_S3TC_ARB;
+@@ -1045,6 +1050,182 @@ success:
+ 	ri.IN_Init(SDL_window);
+ }
+ 
++#ifdef __ANDROID__
++/*
++===============
++GLimp_AndroidUpscale
++
++La superficie SDL de Android es siempre la nativa de la pantalla
++(1920x1080 en Retroid), pero el renderer dibuja al tamano de
++r_mode/r_customwidth (1280x720 por defecto en la app, para que
++los mapas pesados mantengan 60 fps). Sin esto la imagen queda
++pequena en una esquina: SurfaceHolder.setFixedSize no escala,
++encoge la propia SurfaceView a ese tamano (visto en hardware).
++
++Antes de presentar, copiamos el frame renderizado a una textura
++intermedia y lo bliteamos escalado a todo el drawable con filtro
++lineal. El renderizado sigue costando 1280x720; el blit es un
++pase de pantalla completa en la GPU. Si el drawable coincide
++con el tamano de renderizado (resolucion nativa) no se hace nada.
++===============
++*/
++#define PADMAN_GL_FRAMEBUFFER 0x8D40
++#define PADMAN_GL_READ_FRAMEBUFFER 0x8CA8
++#define PADMAN_GL_DRAW_FRAMEBUFFER 0x8CA9
++#define PADMAN_GL_READ_FRAMEBUFFER_BINDING 0x8CAA
++#define PADMAN_GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
++#define PADMAN_GL_COLOR_ATTACHMENT0 0x8CE0
++#define PADMAN_GL_RGB8 0x8051
++#define PADMAN_GL_FRAMEBUFFER_COMPLETE 0x8CD5
++#define PADMAN_GL_TEXTURE_BINDING_2D 0x8069
++
++typedef void(APIENTRYP padmanBindFramebufferProc)(GLenum target, GLuint framebuffer);
++typedef void(APIENTRYP padmanGenFramebuffersProc)(GLsizei n, GLuint *framebuffers);
++typedef void(APIENTRYP padmanDeleteFramebuffersProc)(GLsizei n, const GLuint *framebuffers);
++typedef void(APIENTRYP padmanFramebufferTexture2DProc)(GLenum target, GLenum attachment, GLenum textarget,
++													   GLuint texture, GLint level);
++typedef GLenum(APIENTRYP padmanCheckFramebufferStatusProc)(GLenum target);
++typedef void(APIENTRYP padmanBlitFramebufferProc)(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0,
++												  GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask,
++												  GLenum filter);
++
++static void GLimp_AndroidUpscale(void) {
++	static padmanBindFramebufferProc bindFramebuffer = NULL;
++	static padmanGenFramebuffersProc genFramebuffers = NULL;
++	static padmanDeleteFramebuffersProc deleteFramebuffers = NULL;
++	static padmanFramebufferTexture2DProc framebufferTexture2D = NULL;
++	static padmanBlitFramebufferProc blitFramebuffer = NULL;
++	static padmanCheckFramebufferStatusProc checkFramebufferStatus = NULL;
++	static qboolean procsTried = qfalse;
++	static GLuint upscaleFbo = 0;
++	static GLuint upscaleTex = 0;
++	static int upscaleTexWidth = 0;
++	static int upscaleTexHeight = 0;
++	static SDL_GLContext upscaleContext = NULL;
++	static qboolean logged = qfalse;
++	int drawableWidth = 0;
++	int drawableHeight = 0;
++	const int srcWidth = glConfig.vidWidth;
++	const int srcHeight = glConfig.vidHeight;
++	GLint prevReadFbo = 0;
++	GLint prevDrawFbo = 0;
++	GLint prevTexture = 0;
++	GLboolean prevScissor;
++	GLint prevViewport[4];
++
++	if (!SDL_window || srcWidth <= 0 || srcHeight <= 0) {
++		return;
++	}
++	SDL_GL_GetDrawableSize(SDL_window, &drawableWidth, &drawableHeight);
++	if (drawableWidth <= srcWidth && drawableHeight <= srcHeight) {
++		return; // nativa o menor: nada que escalar
++	}
++	if (drawableWidth < srcWidth || drawableHeight < srcHeight) {
++		return; // no inventar pixeles fuera del framebuffer
++	}
++
++	if (!procsTried) {
++		procsTried = qtrue;
++		bindFramebuffer = (padmanBindFramebufferProc)SDL_GL_GetProcAddress("glBindFramebuffer");
++		genFramebuffers = (padmanGenFramebuffersProc)SDL_GL_GetProcAddress("glGenFramebuffers");
++		deleteFramebuffers = (padmanDeleteFramebuffersProc)SDL_GL_GetProcAddress("glDeleteFramebuffers");
++		framebufferTexture2D = (padmanFramebufferTexture2DProc)SDL_GL_GetProcAddress("glFramebufferTexture2D");
++		blitFramebuffer = (padmanBlitFramebufferProc)SDL_GL_GetProcAddress("glBlitFramebuffer");
++		checkFramebufferStatus = (padmanCheckFramebufferStatusProc)SDL_GL_GetProcAddress("glCheckFramebufferStatus");
++		if (!bindFramebuffer || !genFramebuffers || !deleteFramebuffers || !framebufferTexture2D ||
++			!blitFramebuffer || !checkFramebufferStatus) {
++			ri.Printf(PRINT_WARNING, "Android upscale: sin funciones de framebuffer, imagen sin escalar\n");
++		}
++	}
++	if (!bindFramebuffer || !genFramebuffers || !deleteFramebuffers || !framebufferTexture2D || !blitFramebuffer || !checkFramebufferStatus) {
++		return;
++	}
++
++	if (upscaleContext != SDL_glContext) {
++		// Contexto nuevo (vid_restart, superficie recreada): los ids
++		// anteriores pertenecen al contexto viejo.
++		upscaleContext = SDL_glContext;
++		upscaleFbo = 0;
++		upscaleTex = 0;
++		upscaleTexWidth = 0;
++		upscaleTexHeight = 0;
++		procsTried = qfalse;
++		logged = qfalse;
++		return GLimp_AndroidUpscale();
++	}
++
++	qglGetIntegerv(PADMAN_GL_READ_FRAMEBUFFER_BINDING, &prevReadFbo);
++	qglGetIntegerv(PADMAN_GL_DRAW_FRAMEBUFFER_BINDING, &prevDrawFbo);
++	qglGetIntegerv(PADMAN_GL_TEXTURE_BINDING_2D, &prevTexture);
++	prevScissor = GL_FALSE;
++	qglGetBooleanv(GL_SCISSOR_TEST, &prevScissor);
++	qglGetIntegerv(GL_VIEWPORT, prevViewport);
++
++	if (upscaleTexWidth != srcWidth || upscaleTexHeight != srcHeight) {
++		if (upscaleFbo) {
++			deleteFramebuffers(1, &upscaleFbo);
++			upscaleFbo = 0;
++		}
++		if (upscaleTex) {
++			qglDeleteTextures(1, &upscaleTex);
++			upscaleTex = 0;
++		}
++		qglGenTextures(1, &upscaleTex);
++		qglBindTexture(GL_TEXTURE_2D, upscaleTex);
++		qglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++		qglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++		qglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		qglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		// RGB8 sin alfa a proposito: el frame del juego puede llevar
++		// alfa no opaco y al blitearlo tal cual al framebuffer por
++		// defecto el compositor de Android lo mezcla con negro
++		// (errores graficos a 1280x720 que no salian a nativa).
++		// Sin canal alfa en origen, el destino queda opaco.
++		qglTexImage2D(GL_TEXTURE_2D, 0, PADMAN_GL_RGB8, srcWidth, srcHeight, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
++		genFramebuffers(1, &upscaleFbo);
++		bindFramebuffer(PADMAN_GL_FRAMEBUFFER, upscaleFbo);
++		framebufferTexture2D(PADMAN_GL_FRAMEBUFFER, PADMAN_GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, upscaleTex, 0);
++		if (checkFramebufferStatus(PADMAN_GL_FRAMEBUFFER) != PADMAN_GL_FRAMEBUFFER_COMPLETE) {
++			ri.Printf(PRINT_WARNING, "Android upscale: framebuffer intermedio incompleto, imagen sin escalar\n");
++			bindFramebuffer(PADMAN_GL_READ_FRAMEBUFFER, (GLuint)prevReadFbo);
++			bindFramebuffer(PADMAN_GL_DRAW_FRAMEBUFFER, (GLuint)prevDrawFbo);
++			qglBindTexture(GL_TEXTURE_2D, (GLuint)prevTexture);
++			return;
++		}
++		upscaleTexWidth = srcWidth;
++		upscaleTexHeight = srcHeight;
++	}
++
++	if (prevScissor) {
++		qglDisable(GL_SCISSOR_TEST);
++	}
++	// 1) frame renderizado -> textura intermedia (NEAREST: el
++	// framebuffer por defecto puede ser multisample y GLES exige
++	// resolver sin filtro lineal en ese caso).
++	bindFramebuffer(PADMAN_GL_READ_FRAMEBUFFER, 0);
++	bindFramebuffer(PADMAN_GL_DRAW_FRAMEBUFFER, upscaleFbo);
++	blitFramebuffer(0, 0, srcWidth, srcHeight, 0, 0, srcWidth, srcHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++	// 2) textura intermedia -> pantalla completa, escalado lineal.
++	bindFramebuffer(PADMAN_GL_READ_FRAMEBUFFER, upscaleFbo);
++	bindFramebuffer(PADMAN_GL_DRAW_FRAMEBUFFER, 0);
++	blitFramebuffer(0, 0, srcWidth, srcHeight, 0, 0, drawableWidth, drawableHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
++
++	bindFramebuffer(PADMAN_GL_READ_FRAMEBUFFER, (GLuint)prevReadFbo);
++	bindFramebuffer(PADMAN_GL_DRAW_FRAMEBUFFER, (GLuint)prevDrawFbo);
++	qglBindTexture(GL_TEXTURE_2D, (GLuint)prevTexture);
++	qglViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
++	if (prevScissor) {
++		qglEnable(GL_SCISSOR_TEST);
++	}
++
++	if (!logged) {
++		logged = qtrue;
++		ri.Printf(PRINT_ALL, "Android upscale: render %dx%d -> pantalla %dx%d\n", srcWidth, srcHeight, drawableWidth,
++				  drawableHeight);
++	}
++}
++#endif // __ANDROID__
++
+ /*
+ ===============
+ GLimp_EndFrame
+@@ -1055,6 +1236,9 @@ Responsible for doing a swapbuffers
+ void GLimp_EndFrame(void) {
+ 	// don't flip if drawing to front buffer
+ 	if (Q_stricmp(r_drawBuffer->string, "GL_FRONT") != 0) {
++#ifdef __ANDROID__
++		GLimp_AndroidUpscale();
++#endif
+ 		SDL_GL_SwapWindow(SDL_window);
+ 	}
+ 
+diff --git a/code/sdl/sdl_input.c b/code/sdl/sdl_input.c
+index 4f8d429..44116e9 100644
+--- a/code/sdl/sdl_input.c
++++ b/code/sdl/sdl_input.c
+@@ -707,10 +707,60 @@ static void IN_GamepadMove(void) {
+ 
+ 	SDL_GameControllerUpdate();
+ 
++	// H700: menus are mouse-born. While the UI or console catches
++	// keys, the right stick moves the cursor, physical B (SDL A,
++	// south) sends Enter only, physical X/Y also send Enter,
++	// physical A (SDL B, east) is Escape, the dpad sends arrow
++	// keys and Start is Enter. B must not also click: toggle
++	// items such as map pictures receive both events and flip
++	// twice, ending unselected. Right-stick click is the exact
++	// cursor click for mouse-style navigation. Gameplay binds
++	// are untouched because this only triggers with a catcher.
++	{
++		int catcher = Key_GetCatcher();
++		if (catcher & (KEYCATCH_UI | KEYCATCH_CONSOLE)) {
++			int rx = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_RIGHTX);
++			int ry = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_RIGHTY);
++			int dx = 0, dy = 0;
++			if (abs(rx) > 6000)
++				dx = rx / 2500;
++			if (abs(ry) > 6000)
++				dy = ry / 2500;
++			if (dx || dy)
++				Com_QueueEvent(in_eventTime, SE_MOUSE, dx, dy, 0, NULL);
++		}
++	}
++
+ 	// check buttons
+ 	for (i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) {
+ 		qboolean pressed = SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_A + i);
+ 		if (pressed != stick_state.buttons[i]) {
++			int catcher = Key_GetCatcher();
++			if (pressed) {
++				Com_Printf("H700 pad button %d (%s) catcher=%d\n", i,
++					SDL_GameControllerGetStringForButton(SDL_CONTROLLER_BUTTON_A + i), catcher);
++			}
++			if (catcher & (KEYCATCH_UI | KEYCATCH_CONSOLE)) {
++				int mapped = 0;
++				switch (SDL_CONTROLLER_BUTTON_A + i) {
++				case SDL_CONTROLLER_BUTTON_A:
++				case SDL_CONTROLLER_BUTTON_X:
++				case SDL_CONTROLLER_BUTTON_Y: mapped = K_ENTER; break;
++				case SDL_CONTROLLER_BUTTON_RIGHTSTICK: mapped = K_MOUSE1; break;
++				case SDL_CONTROLLER_BUTTON_B: mapped = K_ESCAPE; break;
++				case SDL_CONTROLLER_BUTTON_DPAD_UP: mapped = K_UPARROW; break;
++				case SDL_CONTROLLER_BUTTON_DPAD_DOWN: mapped = K_DOWNARROW; break;
++				case SDL_CONTROLLER_BUTTON_DPAD_LEFT: mapped = K_LEFTARROW; break;
++				case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: mapped = K_RIGHTARROW; break;
++				case SDL_CONTROLLER_BUTTON_START: mapped = K_ENTER; break;
++				default: break;
++				}
++				if (mapped) {
++					Com_QueueEvent(in_eventTime, SE_KEY, mapped, pressed, 0, NULL);
++					stick_state.buttons[i] = pressed;
++					continue;
++				}
++			}
+ 			Com_QueueEvent(in_eventTime, SE_KEY, K_PAD0_A + i, pressed, 0, NULL);
+ 			stick_state.buttons[i] = pressed;
+ 		}
+diff --git a/code/sys/sys_main.c b/code/sys/sys_main.c
+index e3270e6..c603c0b 100644
+--- a/code/sys/sys_main.c
++++ b/code/sys/sys_main.c
+@@ -30,6 +30,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include <string.h>
+ #include <ctype.h>
+ #include <errno.h>
++#if defined(__ANDROID__) && !defined(DEDICATED)
++#include <SDL_main.h>
++#endif
++#if defined(__linux__) && !defined(__ANDROID__) && !defined(DEDICATED)
++#include <execinfo.h>
++#include <ucontext.h>
++#include <unistd.h>
++#endif
+ 
+ #ifdef __EMSCRIPTEN__
+ #include <emscripten/emscripten.h>
+@@ -673,6 +681,15 @@ Sys_SigHandler
+ */
+ void Sys_SigHandler(int signal) {
+ 	static qboolean signalcaught = qfalse;
++#if defined(__linux__) && !defined(__ANDROID__) && !defined(DEDICATED)
++	if (signal == SIGSEGV || signal == SIGBUS || signal == SIGILL) {
++		void *frames[32];
++		int n = backtrace(frames, 32);
++		fprintf(stderr, "H700 crash: signal %d, backtrace %d frames\n", signal, n);
++		backtrace_symbols_fd(frames, n, STDERR_FILENO);
++		fflush(stderr);
++	}
++#endif
+ 
+ 	if (signalcaught) {
+ 		fprintf(stderr, "DOUBLE SIGNAL FAULT: Received signal %d, exiting...\n", signal);
+diff --git a/code/sys/sys_unix.c b/code/sys/sys_unix.c
+index 5d875e5..3ae8d76 100644
+--- a/code/sys/sys_unix.c
++++ b/code/sys/sys_unix.c
+@@ -205,7 +205,14 @@ TODO
+ ==================
+ */
+ qboolean Sys_LowPhysicalMemory(void) {
++#if defined(__aarch64__) && !defined(__ANDROID__)
++	// H700: 1 GB shared with the Mali.  Returning true skips
++	// Com_TouchMemory after cgame init, which otherwise pages
++	// in the whole used hunk/zone right before the first frame.
++	return qtrue;
++#else
+ 	return qfalse;
++#endif
+ }
+ 
+ /*
+diff --git a/libs/CMakeLists.txt b/libs/CMakeLists.txt
+index eca0b19..ee557db 100644
+--- a/libs/CMakeLists.txt
++++ b/libs/CMakeLists.txt
+@@ -7,7 +7,7 @@ add_subdirectory(libvorbis-1.3.7)
+ add_subdirectory(opus-1.3.1)
+ add_subdirectory(opusfile-0.12)
+ add_subdirectory(zlib)
+-if (UNIX)
++if (UNIX AND NOT ANDROID)
+     find_package(PkgConfig REQUIRED)
+     pkg_check_modules(SDL2 REQUIRED sdl2)
+     add_library(SDL2_system INTERFACE)
